@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPS Anomalies: March vs November 2026</title>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body, html {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #07080c;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #e8ecf4;
+      user-select: none;
+    }
+
+    #comparison-container {
+      position: relative; width: 100%; height: 100%;
+    }
+
+    .map-pane {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    }
+
+    /* Правый слой (Ноябрь) обрезается по положению шторки */
+    #november-wrapper {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      clip-path: inset(0 0 0 50%);
+      pointer-events: none;
+    }
+    #november-wrapper #map-november,
+    #november-wrapper #canvas-november {
+      pointer-events: auto;
+    }
+
+    canvas.fx-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 5;
+    }
+
+    /* Вертикальная линия шторки */
+    #slider-bar {
+      position: absolute; top: 0; bottom: 0; left: 50%;
+      width: 2px; background: rgba(255, 255, 255, 0.75);
+      box-shadow: 0 0 16px rgba(255, 255, 255, 0.6);
+      z-index: 20; cursor: ew-resize;
+      transform: translateX(-50%);
+    }
+
+    #slider-handle {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 42px; height: 42px; border-radius: 50%;
+      background: rgba(12, 14, 22, 0.88);
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 14px; letter-spacing: 2px;
+      backdrop-filter: blur(6px);
+    }
+
+    /* Подписи месяцев по углам */
+    .month-badge {
+      position: absolute; top: 20px; z-index: 15;
+      padding: 8px 14px; border-radius: 8px;
+      background: rgba(10, 12, 18, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
+      pointer-events: none;
+    }
+    #badge-march { left: 20px; }
+    #badge-november { right: 20px; }
+    .month-badge span { display: block; font-size: 11px; color: #8c96ab; margin-top: 2px; text-transform: none; letter-spacing: 0; }
+
+    /* Нижняя панель управления и легенда */
+    #controls {
+      position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+      z-index: 25;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+      padding: 12px 20px; border-radius: 12px;
+      background: rgba(10, 12, 18, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      max-width: 92vw;
+    }
+
+    .legend-item { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .dot-white {
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 2px dashed #fff;
+      box-shadow: 0 0 8px #fff;
+      animation: spin 4s linear infinite;
+    }
+    .dot-red {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #ff2a4b;
+      box-shadow: 0 0 10px #ff2a4b, 0 0 18px #ff2a4b;
+      animation: pulse 1.4s ease-in-out infinite alternate;
+    }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+    @keyframes pulse { 0% { opacity: 0.45; transform: scale(0.85); } 100% { opacity: 1; transform: scale(1.2); } }
+
+    .day-control { display: flex; align-items: center; gap: 10px; }
+    input[type="range"] { accent-color: #fff; cursor: pointer; width: 130px; }
+    button.mode-btn {
+      background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+      color: #fff; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11px;
+    }
+    button.mode-btn.active { background: #fff; color: #07080c; font-weight: 600; }
+
+    #loader {
+      position: absolute; inset: 0; z-index: 50;
+      background: #07080c; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px;
+      font-size: 14px; color: #aab4c8;
+    }
+  </style>
+</head>
+<body>
+
+<div id="loader">Загрузка данных за март и ноябрь 2026...</div>
+
+<div id="comparison-container">
+  <!-- Левая карта: Март 2026 -->
+  <div id="map-march" class="map-pane"></div>
+  <canvas id="canvas-march" class="fx-layer"></canvas>
+
+  <!-- Правая карта: Ноябрь 2026 (обрезается шторкой) -->
+  <div id="november-wrapper">
+    <div id="map-november" class="map-pane"></div>
+    <canvas id="canvas-november" class="fx-layer"></canvas>
+  </div>
+
+  <div id="badge-march" class="month-badge">Март 2026 <span id="stat-march">...</span></div>
+  <div id="badge-november" class="month-badge">Ноябрь 2026 <span id="stat-november">...</span></div>
+
+  <!-- Ползунок шторки -->
+  <div id="slider-bar"><div id="slider-handle">◀▶</div></div>
+
+  <!-- Легенда и выбор дня -->
+  <div id="controls">
+    <div class="legend-item"><span class="dot-white"></span> Spoofing (подмена координат)</div>
+    <div class="legend-item"><span class="dot-red"></span> Jamming (глушение сигнала)</div>
+    <div class="day-control">
+      <button id="btn-all-days" class="mode-btn active">Весь месяц</button>
+      <input id="day-slider" type="range" min="1" max="31" value="1" />
+      <span id="day-label" style="min-width: 58px;">Все дни</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  const INITIAL_CENTER = [34.85, 31.85];
+  const INITIAL_ZOOM = 7.1;
+
+  // Минималистичный темный стиль карты без визуального шума
+  const DARK_STYLE = {
+    version: 8,
+    sources: {
+      carto: {
+        type: "raster",
+        tiles: ["https://a.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}@2x.png"],
+        tileSize: 256,
+        attribution: "&copy; OpenStreetMap &copy; CARTO"
+      }
+    },
+    layers: [{
+      id: "dark-tiles",
+      type: "raster",
+      source: "carto",
+      paint: { "raster-brightness-max": 0.65, "raster-contrast": 0.25 }
+    }]
+  };
+
+  const mapMarch = new maplibregl.Map({
+    container: "map-march", style: DARK_STYLE,
+    center: INITIAL_CENTER, zoom: INITIAL_ZOOM, attributionControl: false
+  });
+
+  const mapNovember = new maplibregl.Map({
+    container: "map-november", style: DARK_STYLE,
+    center: INITIAL_CENTER, zoom: INITIAL_ZOOM, attributionControl: true
+  });
+
+  // Синхронизация движения и зума обеих карт
+  let isSyncing = false;
+  function syncMaps(source, target) {
+    if (isSyncing) return;
+    isSyncing = true;
+    target.jumpTo({
+      center: source.getCenter(),
+      zoom: source.getZoom(),
+      bearing: source.getBearing(),
+      pitch: source.getPitch()
+    });
+    isSyncing = false;
+  }
+  mapMarch.on("move", () => syncMaps(mapMarch, mapNovember));
+  mapNovember.on("move", () => syncMaps(mapNovember, mapMarch));
+
+  // Логика вертикальной шторки
+  let sliderRatio = 0.5;
+  const sliderBar = document.getElementById("slider-bar");
+  const novWrapper = document.getElementById("november-wrapper");
+  let dragging = false;
+
+  function updateSlider(clientX) {
+    const rect = document.body.getBoundingClientRect();
+    sliderRatio = Math.max(0.02, Math.min(0.98, (clientX - rect.left) / rect.width));
+    const pct = (sliderRatio * 100).toFixed(2) + "%";
+    sliderBar.style.left = pct;
+    novWrapper.style.clipPath = `inset(0 0 0 ${pct})`;
+  }
+
+  sliderBar.addEventListener("mousedown", () => dragging = true);
+  window.addEventListener("mouseup", () => dragging = false);
+  window.addEventListener("mousemove", (e) => { if (dragging) updateSlider(e.clientX); });
+  sliderBar.addEventListener("touchstart", () => dragging = true);
+  window.addEventListener("touchend", () => dragging = false);
+  window.addEventListener("touchmove", (e) => { if (dragging && e.touches[0]) updateSlider(e.touches[0].clientX); });
+
+  // Подготовка и оптимизация точек для 60 FPS
+  function prepareFeatures(geojson) {
+    const feats = geojson.features || [];
+    // Сохраняем все Spoofing/Both целиком, а плотный Jamming прореживаем с сохранением веса
+    const spoofs = [];
+    const jams = [];
+    for (let i = 0; i < feats.length; i++) {
+      const f = feats[i];
+      const p = f.properties || {};
+      const dayNum = parseInt((p.date || "0000.00.01").split(".")[2], 10) || 1;
+      const item = {
+        lon: f.geometry.coordinates[0],
+        lat: f.geometry.coordinates[1],
+        type: p.type || "Jamming",
+        count: p.count || 1,
+        day: dayNum,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.7 + Math.random() * 1.4
+      };
+      if (item.type === "Spoofing" || item.type === "Both") spoofs.push(item);
+      else jams.push(item);
+    }
+
+    // Если точек глушения очень много, берем равномерную выборку до 3200 самых плотных точек
+    jams.sort((a, b) => b.count - a.count);
+    const trimmedJams = jams.slice(0, 3200);
+    return {
+      allCount: feats.length,
+      items: spoofs.concat(trimmedJams)
+    };
+  }
+
+  let dataMarch = { allCount: 0, items: [] };
+  let dataNovember = { allCount: 0, items: [] };
+  let selectedDay = null; // null = весь месяц
+
+  const btnAll = document.getElementById("btn-all-days");
+  const daySlider = document.getElementById("day-slider");
+  const dayLabel = document.getElementById("day-label");
+
+  btnAll.addEventListener("click", () => {
+    selectedDay = null;
+    btnAll.classList.add("active");
+    dayLabel.textContent = "Все дни";
+  });
+
+  daySlider.addEventListener("input", () => {
+    selectedDay = parseInt(daySlider.value, 10);
+    btnAll.classList.remove("active");
+    dayLabel.textContent = `${selectedDay}-е число`;
+  });
+
+  // Отрисовка вращающихся белых дыр (Spoofing) и мерцающих красных звезд (Jamming)
+  const canvasMarch = document.getElementById("canvas-march");
+  const canvasNov = document.getElementById("canvas-november");
+  const ctxMarch = canvasMarch.getContext("2d");
+  const ctxNov = canvasNov.getContext("2d");
+
+  function resizeCanvases() {
+    const dpr = window.devicePixelRatio || 1;
+    [canvasMarch, canvasNov].forEach(c => {
+      c.width = window.innerWidth * dpr;
+      c.height = window.innerHeight * dpr;
+      c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+    });
+  }
+  window.addEventListener("resize", resizeCanvases);
+  resizeCanvases();
+
+  function drawWhiteHole(ctx, x, y, radius, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Мягкое гало
+    const grad = ctx.createRadialGradient(0, 0, radius * 0.1, 0, 0, radius * 2.1);
+    grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    grad.addColorStop(0.35, "rgba(220, 238, 255, 0.45)");
+    grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Вращающиеся спиральные рукава белой дыры
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+    ctx.lineWidth = 1.25;
+    for (let arm = 0; arm < 3; arm++) {
+      ctx.rotate((Math.PI * 2) / 3);
+      ctx.beginPath();
+      for (let t = 0; t < 14; t++) {
+        const r = (t / 14) * radius * 1.45;
+        const theta = t * 0.35;
+        const px = Math.cos(theta) * r;
+        const py = Math.sin(theta) * r;
+        if (t === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Яркое ядро
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1.8, radius * 0.25), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawRedStar(ctx, x, y, radius, twinkle) {
+    const alpha = 0.28 + 0.72 * twinkle;
+    const r = radius * (0.75 + 0.45 * twinkle);
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Красное свечение вокруг звезды
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.4);
+    grad.addColorStop(0, `rgba(255, 55, 85, ${alpha})`);
+    grad.addColorStop(0.45, `rgba(255, 20, 50, ${alpha * 0.45})`);
+    grad.addColorStop(1, "rgba(255, 0, 30, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Крестообразные лучи звезды при пике мерцания
+    if (twinkle > 0.55) {
+      ctx.strokeStyle = `rgba(255, 190, 200, ${(twinkle - 0.55) * 1.8})`;
+      ctx.lineWidth = 0.9;
+      const ray = r * 2.1;
+      ctx.beginPath();
+      ctx.moveTo(-ray, 0); ctx.lineTo(ray, 0);
+      ctx.moveTo(0, -ray); ctx.lineTo(0, ray);
+      ctx.stroke();
+    }
+
+    // Ядро звезды
+    ctx.fillStyle = `rgba(255, 220, 225, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1.1, r * 0.35), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function renderLayer(ctx, map, items, timeSec) {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    const zoom = map.getZoom();
+    const zoomScale = Math.max(0.6, Math.min(2.2, (zoom - 4.5) * 0.35));
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (selectedDay !== null && it.day !== selectedDay) continue;
+
+      const pt = map.project([it.lon, it.lat]);
+      if (pt.x < -30 || pt.x > window.innerWidth + 30 || pt.y < -30 || pt.y > window.innerHeight + 30) continue;
+
+      const weight = Math.min(2.4, 1 + Math.log10(it.count + 1) * 0.65);
+
+      if (it.type === "Jamming") {
+        const twinkle = 0.5 + 0.5 * Math.sin(timeSec * 3.2 * it.speed + it.phase);
+        drawRedStar(ctx, pt.x, pt.y, 3.4 * zoomScale * weight, twinkle);
+      } else if (it.type === "Spoofing") {
+        const angle = timeSec * 1.6 * it.speed + it.phase;
+        drawWhiteHole(ctx, pt.x, pt.y, 6.5 * zoomScale * weight, angle);
+      } else {
+        // Both: белая дыра + красная звезда в ядре
+        const angle = timeSec * 1.8 * it.speed + it.phase;
+        const twinkle = 0.5 + 0.5 * Math.sin(timeSec * 3.5 + it.phase);
+        drawWhiteHole(ctx, pt.x, pt.y, 7.2 * zoomScale * weight, angle);
+        drawRedStar(ctx, pt.x, pt.y, 3.6 * zoomScale, twinkle);
+      }
+    }
+  }
+
+  function animate(now) {
+    const timeSec = now * 0.001;
+    renderLayer(ctxMarch, mapMarch, dataMarch.items, timeSec);
+    renderLayer(ctxNov, mapNovember, dataNovember.items, timeSec);
+    requestAnimationFrame(animate);
+  }
+
+  // Загрузка обоих GeoJSON
+  Promise.all([
+    fetch("march.geojson").then(r => r.json()),
+    fetch("november.geojson").then(r => r.json())
+  ]).then(([mJson, nJson]) => {
+    dataMarch = prepareFeatures(mJson);
+    dataNovember = prepareFeatures(nJson);
+    document.getElementById("stat-march").textContent = `${dataMarch.allCount.toLocaleString()} очагов`;
+    document.getElementById("stat-november").textContent = `${dataNovember.allCount.toLocaleString()} очагов`;
+    document.getElementById("loader").style.display = "none";
+    requestAnimationFrame(animate);
+  }).catch(err => {
+    document.getElementById("loader").innerHTML =
+      "Не удалось загрузить march.geojson или november.geojson.<br><small>Убедитесь, что все 3 файла лежат в одной папке и открыты через сервер (GitHub Pages / Live Server).</small>";
+    console.error(err);
+  });
+</script>
+</body>
+</html>
